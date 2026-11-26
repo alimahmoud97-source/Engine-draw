@@ -1,0 +1,402 @@
+<title>Inside the Corolla Engine</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: a workshop bench. Live cutaway on the left, the instrument panel that explains it on the right, reference sheets below. */
+:root{
+  --bg:#eef1f4; --panel:#ffffff; --ink:#18212b; --muted:#5a6775; --line:#cfd6de;
+  --metal:#9aa6b2; --metal-dk:#6c7884; --metal-lt:#c6ced6; --head:#b5bfc9;
+  --fresh:#2f7fd8; --burn:#f06a1d; --exhaust:#8a7a6a; --fuel:#c8a400; --spark:#ffd23f;
+  --accent:#d2541a;
+  --display:"Barlow Condensed","Arial Narrow",system-ui,sans-serif;
+  --body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#11161c; --panel:#1a2129; --ink:#e4e9ee; --muted:#93a0ad; --line:#2d3743;
+  --metal:#5f6b78; --metal-dk:#46505b; --metal-lt:#7a8692; --head:#4f5a66;
+  --fresh:#5aa2f0; --burn:#ff7a2e; --exhaust:#a8968290; --fuel:#e0bd2a; --spark:#ffe066;
+  --accent:#ff7a3c; color-scheme:dark }}
+:root[data-theme="dark"]{
+  --bg:#11161c; --panel:#1a2129; --ink:#e4e9ee; --muted:#93a0ad; --line:#2d3743;
+  --metal:#5f6b78; --metal-dk:#46505b; --metal-lt:#7a8692; --head:#4f5a66;
+  --fresh:#5aa2f0; --burn:#ff7a2e; --exhaust:#a8968290; --fuel:#e0bd2a; --spark:#ffe066;
+  --accent:#ff7a3c; color-scheme:dark }
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:15px/1.55 var(--body);
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:28px 56px}
+.wrap{max-width:1120px;margin:0 auto;display:flex;flex-direction:column;gap:36px}
+h1,h2,h3{font-family:var(--display);text-wrap:balance;margin:0;letter-spacing:.01em}
+h1{font-size:clamp(2.2rem,5vw,3.4rem);line-height:1;font-weight:700;text-transform:uppercase}
+h2{font-size:1.9rem;font-weight:600;text-transform:uppercase}
+h3{font-size:1.3rem;font-weight:600}
+p{margin:0;max-width:65ch}
+.eyebrow{font:500 .75rem/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--accent)}
+header{display:flex;flex-direction:column;gap:12px}
+header p{color:var(--muted);font-size:1.05rem}
+.bench{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:20px;align-items:start}
+@media (max-width:860px){.bench{grid-template-columns:1fr}}
+.stage{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px;display:flex;flex-direction:column;gap:10px}
+.stage svg{width:100%;height:auto;display:block;max-height:640px}
+.panel{display:flex;flex-direction:column;gap:16px;min-width:0}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:4px;overflow:hidden;flex-wrap:wrap}
+.seg button{font:500 .85rem var(--body);background:transparent;color:var(--ink);border:0;padding:8px 12px;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+button.btn{font:600 .85rem var(--body);background:var(--accent);color:#fff;border:0;border-radius:4px;padding:9px 16px;cursor:pointer;min-width:84px}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+label{font:500 .78rem var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+input[type=range]{accent-color:var(--accent);width:100%}
+.ctl{display:flex;flex-direction:column;gap:4px;min-width:0}
+.row .ctl{flex:1 1 160px}
+.stroke-card{background:var(--panel);border:1px solid var(--line);border-left:6px solid var(--phase,var(--fresh));border-radius:4px;padding:16px 18px;display:flex;flex-direction:column;gap:8px;min-height:190px}
+.stroke-card .eyebrow{color:var(--phase,var(--fresh))}
+.stroke-card p{color:var(--ink)}
+.stroke-card .note{color:var(--muted);font-size:.9rem}
+.readouts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.readouts div{background:var(--panel);padding:10px 12px;display:flex;flex-direction:column;gap:2px}
+.readouts span{font:500 .68rem var(--mono);text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.readouts b{font:500 1.15rem var(--mono);font-variant-numeric:tabular-nums}
+.jump{display:flex;flex-wrap:wrap;gap:6px}
+.jump button{font:500 .8rem var(--body);border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:4px;padding:6px 10px;cursor:pointer;display:flex;gap:6px;align-items:center}
+.jump i{width:10px;height:10px;border-radius:2px;display:inline-block}
+.timeline{overflow-x:auto}
+.timeline svg{width:100%;min-width:420px;height:auto;display:block}
+.bank{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.bank figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:4px}
+.bank svg{width:100%;max-width:90px;height:auto}
+.bank figcaption{font:500 .72rem var(--mono);color:var(--muted);text-align:center;text-transform:uppercase;letter-spacing:.05em}
+section{display:flex;flex-direction:column;gap:16px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:16px 18px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.card .tag{font:500 .72rem var(--mono);color:var(--muted);letter-spacing:.06em;text-transform:uppercase}
+.card p{font-size:.93rem}
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:4px;background:var(--panel)}
+table{border-collapse:collapse;width:100%;min-width:520px;font-size:.92rem}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line)}
+th{font:600 .75rem var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+td.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+tr:last-child td{border-bottom:0}
+.fine{font-size:.82rem;color:var(--muted)}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font:500 .75rem var(--mono);color:var(--muted)}
+.legend span{display:flex;align-items:center;gap:6px}
+.legend i{width:12px;height:12px;border-radius:2px;display:inline-block}
+@media (max-width:480px){.readouts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+
+<div class="wrap">
+<header>
+  <span class="eyebrow">2025 Toyota Corolla · Powertrain cutaway</span>
+  <h1>Inside the Corolla engine</h1>
+  <p>Every 2025 Corolla sedan and hatchback runs on a four-cylinder engine that turns fuel into motion in four strokes: intake, compression, power and exhaust. Watch one cylinder do it below, slowed down from the hundreds of cycles it completes every second on the road.</p>
+</header>
+
+<div class="bench">
+  <div class="stage">
+    <div class="row" style="justify-content:space-between">
+      <div class="seg" role="group" aria-label="Engine">
+        <button id="eng-m20a" aria-pressed="true">2.0L gas · M20A-FKS</button>
+        <button id="eng-hyb" aria-pressed="false">1.8L hybrid · 2ZR-FXE</button>
+      </div>
+    </div>
+    <svg id="cyl" viewBox="0 0 360 590" role="img" aria-label="Animated cross-section of one cylinder"></svg>
+    <div class="legend">
+      <span><i style="background:var(--fresh)"></i>Air / fresh charge</span>
+      <span><i style="background:var(--fuel)"></i>Fuel spray</span>
+      <span><i style="background:var(--burn)"></i>Combustion</span>
+      <span><i style="background:var(--exhaust)"></i>Exhaust gas</span>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="row">
+      <button class="btn" id="play">Pause</button>
+      <div class="ctl"><label for="speed">Playback speed</label><input id="speed" type="range" min="15" max="360" value="90"></div>
+    </div>
+    <div class="ctl"><label for="scrub">Crank angle · drag to step through</label><input id="scrub" type="range" min="0" max="719" value="0"></div>
+    <div class="jump" id="jump"></div>
+
+    <div class="stroke-card" id="card">
+      <span class="eyebrow" id="c-eyebrow">Stroke 1 of 4</span>
+      <h3 id="c-title">Intake</h3>
+      <p id="c-body"></p>
+      <p class="note" id="c-note"></p>
+    </div>
+
+    <div class="readouts">
+      <div><span>Crank angle</span><b id="r-ang">0°</b></div>
+      <div><span>Piston below TDC</span><b id="r-pos">0 mm</b></div>
+      <div><span>Cylinder volume</span><b id="r-vol">0 cc</b></div>
+      <div><span>Intake valve lift</span><b id="r-iv">0 mm</b></div>
+      <div><span>Exhaust valve lift</span><b id="r-ev">0 mm</b></div>
+      <div><span>Crank revolution</span><b id="r-rev">1 of 2</b></div>
+    </div>
+
+    <div class="timeline"><svg id="tl" viewBox="0 0 520 92" aria-label="Valve and ignition timing over one 720 degree cycle"></svg></div>
+
+    <div>
+      <label>All four cylinders · firing order 1‑3‑4‑2</label>
+      <div class="bank" id="bank" style="margin-top:8px"></div>
+    </div>
+  </div>
+</div>
+
+<section>
+  <span class="eyebrow">What Toyota added</span>
+  <h2>Why this engine is efficient</h2>
+  <div class="cards">
+    <div class="card"><span class="tag">D‑4S injection</span><h3>Two injectors per cylinder</h3><p>Each cylinder has a direct injector spraying into the combustion chamber and a port injector misting fuel into the intake port. Depending on load and temperature the computer uses one or both: direct injection cools the charge and resists knock, port injection keeps the intake valves clean and helps smooth cold starts.</p></div>
+    <div class="card"><span class="tag">Dual VVT‑i · VVT‑iE</span><h3>Valve timing that moves</h3><p>The camshafts are not fixed to one schedule. An electric motor (VVT‑iE) shifts intake cam timing and an oil‑pressure actuator shifts the exhaust cam, so the engine can open valves early for power or late for economy, even before oil pressure builds at start‑up.</p></div>
+    <div class="card"><span class="tag">13.0 : 1 compression</span><h3>A tight squeeze</h3><p>At the top of its stroke the piston leaves only one thirteenth of the cylinder's volume. Higher compression extracts more work from each burn. Fast‑burning, high‑tumble intake ports and the cooling effect of direct injection let it run that high on regular fuel.</p></div>
+    <div class="card"><span class="tag">Laser‑clad valve seats</span><h3>Bigger breathing holes</h3><p>Valve seats are laser‑clad onto the head instead of pressed in as separate rings. That frees room for larger valves and straighter ports, so air flows in with less resistance and swirls in a tumble that speeds combustion.</p></div>
+    <div class="card"><span class="tag">Direct Shift CVT</span><h3>A real first gear</h3><p>Behind the 2.0L sits a CVT with a physical launch gear. The car pulls away on a conventional gear, then hands over to the belt‑and‑pulley ratio for cruising, which avoids the rubber‑band feel and wear of starting on the belt.</p></div>
+  </div>
+</section>
+
+<section>
+  <span class="eyebrow">Corolla Hybrid</span>
+  <h2>The hybrid does it differently</h2>
+  <div class="cards">
+    <div class="card"><span class="tag">Atkinson cycle</span><h3>Late‑closing intake valve</h3><p>Switch the cutaway to the 1.8L and watch the intake valve stay open past the bottom of the stroke. The rising piston pushes part of the charge back out, so the compression stroke is effectively shorter than the power stroke. The engine trades power for efficiency, and the electric motors make up the difference.</p></div>
+    <div class="card"><span class="tag">Power‑split device</span><h3>Planetary gears, no gearbox</h3><p>A planetary gearset joins the engine with two motor‑generators. One motor drives the wheels and recharges the battery when braking; the other starts the engine and sets its speed. The car can move on electricity alone at low speed and shuts the engine off when it isn't needed.</p></div>
+    <div class="card"><span class="tag">Optional AWD</span><h3>A third motor at the back</h3><p>All‑wheel‑drive hybrids add a separate electric motor on the rear axle. There is no driveshaft: the rear wheels are driven purely electrically when the system calls for extra traction.</p></div>
+  </div>
+</section>
+
+<section>
+  <span class="eyebrow">Reference sheet</span>
+  <h2>Specifications</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th></th><th>2.0L gas (M20A‑FKS)</th><th>1.8L hybrid (2ZR‑FXE)</th></tr></thead>
+    <tbody>
+      <tr><td>Layout</td><td>Inline 4, DOHC, 16 valves</td><td>Inline 4, DOHC, 16 valves</td></tr>
+      <tr><td>Displacement</td><td class="num">1,987 cc</td><td class="num">1,798 cc</td></tr>
+      <tr><td>Bore × stroke</td><td class="num">80.5 × 97.6 mm</td><td class="num">80.5 × 88.3 mm</td></tr>
+      <tr><td>Compression ratio</td><td class="num">13.0 : 1</td><td class="num">13.0 : 1</td></tr>
+      <tr><td>Output</td><td class="num">169 hp @ 6,600 rpm<br>151 lb‑ft @ 4,400 rpm</td><td class="num">138 hp combined system</td></tr>
+      <tr><td>Fuel system</td><td>D‑4S direct + port injection</td><td>Port injection</td></tr>
+      <tr><td>Valve timing</td><td>Dual VVT‑i, electric intake (VVT‑iE)</td><td>VVT‑i intake, Atkinson cycle</td></tr>
+      <tr><td>Transmission</td><td>Direct Shift CVT with launch gear</td><td>Electronically controlled CVT (planetary)</td></tr>
+    </tbody>
+  </table></div>
+  <p class="fine">Engine figures follow Toyota's published US specifications for the 2025 Corolla. Rod length, valve lift and exact cam timing in the animation are illustrative; bore, stroke and compression ratio are drawn to scale.</p>
+</section>
+</div>
+
+<script>
+(function(){
+const NS="http://www.w3.org/2000/svg";
+const ENG={
+  m20a:{stroke:97.6,bore:80.5,cr:13,disp:1987,ivo:-8,ivc:228,evo:515,evc:732,di:true,lift:10,name:"2.0L M20A-FKS"},
+  hyb:{stroke:88.3,bore:80.5,cr:13,disp:1798,ivo:-2,ivc:268,evo:520,evc:730,di:false,lift:9,name:"1.8L 2ZR-FXE"}
+};
+let eng=ENG.m20a, phi=0, playing=!matchMedia("(prefers-reduced-motion: reduce)").matches, speed=90;
+if(!playing) phi=352;
+const S=1.6, CX=180, HEAD_Y=112, ROD=232, PIN=22, PH=62;
+const svg=document.getElementById("cyl");
+function el(tag,attrs,parent){const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);(parent||svg).appendChild(e);return e;}
+const css=n=>`var(--${n})`;
+
+// Static-ish elements (rebuilt on engine change)
+let G={};
+function build(){
+  svg.innerHTML="";
+  const r=eng.stroke*S/2, clr=eng.stroke*S/(eng.cr-1), bw=eng.bore*S;
+  const pinTDC=HEAD_Y+clr+PIN, CY=pinTDC+r+ROD;
+  const left=CX-bw/2, right=CX+bw/2;
+  const bdcCrown=pinTDC+2*r-PIN;
+  G={r,clr,bw,pinTDC,CY,left,right};
+  // block / liner
+  el("rect",{x:left-18,y:HEAD_Y,width:18,height:bdcCrown+PH-HEAD_Y+8,fill:css("metal")});
+  el("rect",{x:right,y:HEAD_Y,width:18,height:bdcCrown+PH-HEAD_Y+8,fill:css("metal")});
+  // crankcase outline
+  el("path",{d:`M${left-18} ${bdcCrown+PH+8} L${left-60} ${CY-20} A ${r+70} ${r+70} 0 0 0 ${right+60} ${CY-20} L${right+18} ${bdcCrown+PH+8}`,fill:"none",stroke:css("line"),"stroke-width":2,"stroke-dasharray":"5 4"});
+  // gas in chamber
+  G.gFresh=el("rect",{x:left,y:HEAD_Y,width:bw,height:10,fill:css("fresh")});
+  G.gBurn=el("rect",{x:left,y:HEAD_Y,width:bw,height:10,fill:css("burn")});
+  G.gExh=el("rect",{x:left,y:HEAD_Y,width:bw,height:10,fill:css("exhaust")});
+  // head block
+  el("path",{d:`M${left-30} 18 H${right+30} V${HEAD_Y} H${left-30} Z`,fill:css("head")});
+  // ports
+  G.inPort=el("path",{d:`M${left-30} 58 C ${left+10} 58, 152 70, 152 ${HEAD_Y-2}`,fill:"none",stroke:css("fresh"),"stroke-width":30,"stroke-opacity":.35});
+  G.inPortDk=el("path",{d:`M${left-30} 58 C ${left+10} 58, 152 70, 152 ${HEAD_Y-2}`,fill:"none",stroke:css("fresh"),"stroke-width":30,"stroke-opacity":0});
+  G.exPort=el("path",{d:`M${right+30} 58 C ${right-10} 58, 208 70, 208 ${HEAD_Y-2}`,fill:"none",stroke:css("exhaust"),"stroke-width":30,"stroke-opacity":.35});
+  G.exPortHot=el("path",{d:`M${right+30} 58 C ${right-10} 58, 208 70, 208 ${HEAD_Y-2}`,fill:"none",stroke:css("burn"),"stroke-width":30,"stroke-opacity":0});
+  // valves
+  G.iv=el("g",{}); el("rect",{x:149,y:4,width:6,height:HEAD_Y-8,fill:css("metal-dk")},G.iv); el("path",{d:`M135 ${HEAD_Y} L169 ${HEAD_Y} L156 ${HEAD_Y-8} L148 ${HEAD_Y-8} Z`,fill:css("metal-dk")},G.iv);
+  G.ev=el("g",{}); el("rect",{x:205,y:4,width:6,height:HEAD_Y-8,fill:css("metal-dk")},G.ev); el("path",{d:`M191 ${HEAD_Y} L225 ${HEAD_Y} L212 ${HEAD_Y-8} L204 ${HEAD_Y-8} Z`,fill:css("metal-dk")},G.ev);
+  // cams
+  G.icam=el("ellipse",{cx:152,cy:4,rx:12,ry:9,fill:css("metal-lt"),stroke:css("metal-dk")});
+  G.ecam=el("ellipse",{cx:208,cy:4,rx:12,ry:9,fill:css("metal-lt"),stroke:css("metal-dk")});
+  // spark plug
+  el("rect",{x:CX-5,y:10,width:10,height:HEAD_Y-14,fill:css("metal-lt"),stroke:css("metal-dk")});
+  el("rect",{x:CX-2,y:HEAD_Y-4,width:4,height:6,fill:css("metal-dk")});
+  G.spark=el("circle",{cx:CX,cy:HEAD_Y+6,r:9,fill:css("spark"),opacity:0});
+  // injectors
+  G.portInj=el("g",{}); el("rect",{x:-4,y:-22,width:8,height:24,fill:css("metal-dk"),transform:`translate(${left+6} 40) rotate(-20)`},G.portInj);
+  G.portSpray=el("path",{d:`M${left+8} 44 L${left+30} 64 L${left+14} 72 Z`,fill:css("fuel"),opacity:0});
+  if(eng.di){
+    el("rect",{x:-4,y:-60,width:8,height:60,fill:css("metal-dk"),transform:`translate(${left+4} ${HEAD_Y}) rotate(-35)`});
+    G.diSpray=el("path",{d:`M${left+4} ${HEAD_Y} L${left+60} ${HEAD_Y+50} L${left+22} ${HEAD_Y+62} Z`,fill:css("fuel"),opacity:0});
+  } else G.diSpray=null;
+  // piston
+  G.piston=el("g",{});
+  el("rect",{x:left+2,y:0,width:bw-4,height:PH,rx:3,fill:css("metal-lt"),stroke:css("metal-dk")},G.piston);
+  for(let i=0;i<3;i++) el("line",{x1:left+2,x2:right-2,y1:8+i*6,y2:8+i*6,stroke:css("metal-dk"),"stroke-width":1.5},G.piston);
+  // rod & crank
+  G.rod=el("line",{stroke:css("metal-dk"),"stroke-width":14,"stroke-linecap":"round"});
+  G.cw=el("path",{fill:css("metal"),opacity:.9});
+  G.web=el("line",{stroke:css("metal"),"stroke-width":24,"stroke-linecap":"round"});
+  G.pinDot=el("circle",{r:6,fill:css("metal-lt")});
+  G.cpin=el("circle",{r:9,fill:css("metal-lt"),stroke:css("metal-dk")});
+  el("circle",{cx:CX,cy:CY,r:12,fill:css("panel"),stroke:css("metal-dk"),"stroke-width":2});
+  // labels
+  const lab=(x,y,t,a)=>{const e=el("text",{x,y,"text-anchor":a||"middle",fill:css("muted"),"font-size":10,"font-family":"IBM Plex Mono, monospace"});e.textContent=t;return e;};
+  lab(left-34,80,"INTAKE","end"); lab(right+34,80,"EXHAUST","start");
+  lab(CX,CY+r+40,"CRANKSHAFT");
+  G.tdcY=HEAD_Y+clr;
+  el("line",{x1:right+22,x2:right+40,y1:G.tdcY,y2:G.tdcY,stroke:css("muted")}); lab(right+44,G.tdcY+3,"TDC","start");
+  el("line",{x1:right+22,x2:right+40,y1:bdcCrown,y2:bdcCrown,stroke:css("muted")}); lab(right+44,bdcCrown+3,"BDC","start");
+  el("line",{x1:right+31,x2:right+31,y1:G.tdcY,y2:bdcCrown,stroke:css("muted"),"stroke-dasharray":"2 3"});
+  lab(right+44,(G.tdcY+bdcCrown)/2,eng.stroke+" mm","start");
+  svg.setAttribute("viewBox",`0 0 360 ${Math.ceil(CY+r+52)}`);
+  buildTimeline();
+}
+
+function lift(p,o,c,max){const dur=c-o;let d=((p-o)%720+720)%720;return d<dur?max*Math.sin(Math.PI*d/dur):0;}
+function phase(p){
+  if(p<180) return 0; if(p<360) return 1; if(p<540) return 2; return 3;
+}
+const PHASES=[
+ {name:"Intake",color:"fresh",start:0},
+ {name:"Compression",color:"accent",start:180},
+ {name:"Power",color:"burn",start:360},
+ {name:"Exhaust",color:"exhaust",start:540}
+];
+function text(p){
+  const hyb=!eng.di;
+  if(p<180) return ["Intake","The piston falls from top dead center with the intake valve open, drawing air into the cylinder.",
+    hyb?"The 1.8L hybrid uses port injection only: fuel is misted into the intake port and rides in with the air."
+       :"D‑4S: the port injector can mist fuel into the intake port before the valve opens, and the direct injector sprays straight into the cylinder as the piston falls."];
+  if(p<360){
+    if(p<eng.ivc-0) return ["Compression","Bottom dead center has passed, but the intake valve is still closing.",
+      hyb?"Atkinson cycle: the 1.8L holds its intake valve open well past bottom dead center, so the rising piston pushes part of the charge back into the port. Less mixture is compressed, but it still expands over the full stroke, which wrings more work out of each drop of fuel."
+         :"Closing the valve slightly late lets the momentum of the incoming air keep filling the cylinder."];
+    return ["Compression","Both valves are shut. The rising piston squeezes the mixture to one thirteenth of its volume, heating it and readying it to burn quickly.",
+      "Near the end of this stroke the spark plug fires, a few degrees before top dead center, so peak pressure arrives just as the piston starts back down."];
+  }
+  if(p<eng.evo) return ["Power","The burning mixture's pressure drives the piston down. The connecting rod turns that push into rotation of the crankshaft.",
+    "This is the only stroke that produces work. The other three are paid for by momentum in the flywheel and by the other cylinders' power strokes."];
+  if(p<540) return ["Power","Near the bottom of the stroke the exhaust valve cracks open early to let pressure escape.",
+    "Opening early costs a little work but saves more: the piston won't have to fight high pressure on the way back up."];
+  return ["Exhaust","The rising piston pushes burnt gas out through the exhaust valve toward the catalytic converter.",
+    p>700?"Valve overlap: near top dead center both valves are briefly open, and the outgoing exhaust helps pull the next fresh charge in.":"Dual VVT‑i shifts the cams to change how long this overlap lasts, trading low‑rpm smoothness for high‑rpm breathing."];
+}
+
+// timeline
+const tl=document.getElementById("tl");
+function tel(tag,a,p){return el(tag,a,p||tl);}
+let tlCursor;
+function buildTimeline(){
+  tl.innerHTML="";
+  const X=d=>20+((d+720)%720)/720*480;
+  PHASES.forEach((ph,i)=>{tel("rect",{x:X(ph.start),y:8,width:120,height:14,fill:css(ph.color),opacity:.85});
+    const t=tel("text",{x:X(ph.start)+60,y:19,"text-anchor":"middle","font-size":9.5,fill:"#fff","font-family":"IBM Plex Mono, monospace","font-weight":500});t.textContent=ph.name.toUpperCase();});
+  const bar=(o,c,y,col,lab)=>{
+    const segs=o<0?[[o+720,720],[0,c]]:c>720?[[o,720],[0,c-720]]:[[o,c]];
+    segs.forEach(s=>tel("rect",{x:X(s[0]),y,width:(s[1]-s[0])/720*480,height:9,rx:2,fill:css(col)}));
+    const t=tel("text",{x:16,y:y+8,"text-anchor":"end","font-size":9,fill:css("muted"),"font-family":"IBM Plex Mono, monospace"});t.textContent=lab;
+  };
+  bar(eng.ivo,eng.ivc,32,"fresh","IN");
+  bar(eng.evo,eng.evc,46,"exhaust","EX");
+  if(eng.di) bar(40,150,60,"fuel","DI");
+  tel("line",{x1:X(350),x2:X(350),y1:28,y2:72,stroke:css("spark"),"stroke-width":3});
+  [0,180,360,540,720].forEach(d=>{const t=tel("text",{x:20+d/720*480,y:86,"text-anchor":"middle","font-size":9,fill:css("muted"),"font-family":"IBM Plex Mono, monospace"});t.textContent=d+"°";});
+  tlCursor=tel("line",{y1:4,y2:74,stroke:css("ink"),"stroke-width":1.5});
+}
+
+// four-cylinder bank
+const bank=document.getElementById("bank"), OFF={1:0,3:180,4:360,2:540}, bankEls={};
+[1,2,3,4].forEach(n=>{
+  const f=document.createElement("figure");
+  const s=document.createElementNS(NS,"svg"); s.setAttribute("viewBox","0 0 60 90");
+  el("rect",{x:8,y:6,width:44,height:70,fill:css("line")},s);
+  const gas=el("rect",{x:10,y:8,width:40,height:10,fill:css("fresh")},s);
+  const p=el("rect",{x:10,y:0,width:40,height:20,rx:2,fill:css("metal-lt"),stroke:css("metal-dk")},s);
+  const c=document.createElement("figcaption");
+  f.appendChild(s);f.appendChild(c);bank.appendChild(f);bankEls[n]={gas,p,c};
+});
+
+// jump buttons
+const jump=document.getElementById("jump");
+[["Intake",10,"fresh"],["Compression",250,"accent"],["Spark",352,"spark"],["Power",400,"burn"],["Exhaust",600,"exhaust"]].forEach(([n,a,c])=>{
+  const b=document.createElement("button"); b.innerHTML=`<i style="background:var(--${c})"></i>${n}`;
+  b.onclick=()=>{phi=a;setPlay(false);render();}; jump.appendChild(b);
+});
+
+const $=id=>document.getElementById(id);
+function render(){
+  const p=((phi%720)+720)%720, th=(p%360)*Math.PI/180, {r,CY,pinTDC,left,bw}=G;
+  const pinY=CY-(r*Math.cos(th)+Math.sqrt(ROD*ROD-r*r*Math.sin(th)**2));
+  const crown=pinY-PIN, cpx=CX+r*Math.sin(th), cpy=CY-r*Math.cos(th);
+  G.piston.setAttribute("transform",`translate(0 ${crown})`);
+  G.rod.setAttribute("x1",CX);G.rod.setAttribute("y1",pinY);G.rod.setAttribute("x2",cpx);G.rod.setAttribute("y2",cpy);
+  G.pinDot.setAttribute("cx",CX);G.pinDot.setAttribute("cy",pinY);
+  G.cpin.setAttribute("cx",cpx);G.cpin.setAttribute("cy",cpy);
+  G.web.setAttribute("x1",CX);G.web.setAttribute("y1",CY);G.web.setAttribute("x2",cpx);G.web.setAttribute("y2",cpy);
+  const ox=CX-(cpx-CX)*0.9, oy=CY-(cpy-CY)*0.9, a=th+Math.PI;
+  const R=r*0.95, a1=a-0.7,a2=a+0.7;
+  G.cw.setAttribute("d",`M${CX} ${CY} L${CX+R*Math.sin(a1)} ${CY-R*Math.cos(a1)} A ${R} ${R} 0 0 1 ${CX+R*Math.sin(a2)} ${CY-R*Math.cos(a2)} Z`);
+  const il=lift(p,eng.ivo,eng.ivc,eng.lift), xl=lift(p,eng.evo,eng.evc,eng.lift);
+  G.iv.setAttribute("transform",`translate(0 ${il*S})`); G.ev.setAttribute("transform",`translate(0 ${xl*S})`);
+  G.icam.setAttribute("transform",`rotate(${p/2} 152 4)`); G.ecam.setAttribute("transform",`rotate(${p/2} 208 4)`);
+  const h=Math.max(0,crown-HEAD_Y);
+  [G.gFresh,G.gBurn,G.gExh].forEach(g=>g.setAttribute("height",h));
+  let fo=0,bo=0,eo=0;
+  if(p<180){fo=.25+.3*(p/180);}
+  else if(p<350){fo=.55+.35*((p-180)/170);}
+  else if(p<365){fo=.9*(1-(p-350)/15);bo=(p-350)/15;}
+  else if(p<eng.evo){bo=Math.max(0,1-(p-365)/(eng.evo-365))*0.9+0.1;eo=1-bo;}
+  else {eo=.8*(1-(p-eng.evo)/(720-eng.evo))+.15;bo=Math.max(0,.3-(p-eng.evo)/100);}
+  G.gFresh.setAttribute("opacity",fo);G.gBurn.setAttribute("opacity",bo);G.gExh.setAttribute("opacity",eo);
+  G.inPortDk.setAttribute("stroke-opacity",il>0.3?.55:0);
+  G.exPortHot.setAttribute("stroke-opacity",xl>0.3?Math.max(.15,.6-(p-eng.evo)/300):0);
+  G.spark.setAttribute("opacity",(p>=346&&p<=356)?1:0);
+  G.portSpray.setAttribute("opacity",(p>650&&p<710)?.85:0);
+  if(G.diSpray) G.diSpray.setAttribute("opacity",(p>40&&p<150)?.8:0);
+  // readouts
+  const xmm=(crown-(HEAD_Y+G.clr))/S, area=Math.PI*(eng.bore/20)**2, clrcc=eng.disp/4/(eng.cr-1);
+  $("r-ang").textContent=Math.round(p)+"°";
+  $("r-pos").textContent=Math.max(0,xmm).toFixed(1)+" mm";
+  $("r-vol").textContent=Math.round(clrcc+area*Math.max(0,xmm)/10)+" cc";
+  $("r-iv").textContent=il.toFixed(1)+" mm";
+  $("r-ev").textContent=xl.toFixed(1)+" mm";
+  $("r-rev").textContent=(p<360?"1":"2")+" of 2";
+  const ph=phase(p), [t,b,n]=text(p);
+  $("card").style.setProperty("--phase",css(PHASES[ph].color));
+  $("c-eyebrow").textContent=`Stroke ${ph+1} of 4 · ${eng.name}`;
+  $("c-title").textContent=t;$("c-body").textContent=b;$("c-note").textContent=n;
+  $("scrub").value=Math.floor(p);
+  const cx=20+p/720*480; tlCursor.setAttribute("x1",cx);tlCursor.setAttribute("x2",cx);
+  // bank
+  for(const k in bankEls){
+    const q=((p-OFF[k])%720+720)%720, t2=(q%360)*Math.PI/180;
+    const y=8+ (1-Math.cos(t2))/2*48, e=bankEls[k], s=phase(q);
+    e.p.setAttribute("y",y); e.gas.setAttribute("height",y-8);
+    e.gas.setAttribute("fill",css(PHASES[s].color)); e.gas.setAttribute("opacity",.7);
+    e.c.textContent=`Cyl ${k} · ${PHASES[s].name}`;
+  }
+}
+
+function setPlay(v){playing=v;$("play").textContent=v?"Pause":"Play";}
+$("play").onclick=()=>setPlay(!playing);
+$("speed").oninput=e=>speed=+e.target.value;
+$("scrub").oninput=e=>{phi=+e.target.value;setPlay(false);render();};
+function pick(k){eng=ENG[k];$("eng-m20a").setAttribute("aria-pressed",k==="m20a");$("eng-hyb").setAttribute("aria-pressed",k==="hyb");build();render();}
+$("eng-m20a").onclick=()=>pick("m20a"); $("eng-hyb").onclick=()=>pick("hyb");
+let last=performance.now();
+function loop(t){const dt=Math.min(.1,(t-last)/1000);last=t;if(playing){phi=(phi+speed*dt)%720;render();}requestAnimationFrame(loop);}
+setPlay(playing); build(); render(); requestAnimationFrame(loop);
+})();
+</script>
