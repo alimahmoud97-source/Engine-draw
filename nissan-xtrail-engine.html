@@ -1,0 +1,499 @@
+<title>Inside the X-Trail Engine</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Semi+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: a test-cell bench. Live multi-link cutaway left, instrument panel right, e-POWER circuit and data sheets below. */
+:root{
+  --bg:#edf1f1; --panel:#ffffff; --ink:#151e22; --muted:#56666b; --line:#ccd7d8;
+  --metal:#97a5a9; --metal-dk:#66757a; --metal-lt:#c4cfd2; --head:#b2bfc2;
+  --link1:#2b6f8f; --link2:#7a4f9c; --link3:#3a8a5a;
+  --fresh:#2f7fd8; --burn:#f06a1d; --exhaust:#8a7a6a; --fuel:#c8a400; --spark:#ffd23f;
+  --accent:#0d7f86; --volt:#0d7f86;
+  --display:"Saira Semi Condensed","Arial Narrow",system-ui,sans-serif;
+  --body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0f1517; --panel:#172024; --ink:#e2eaec; --muted:#8fa1a6; --line:#2a373b;
+  --metal:#5c6b70; --metal-dk:#45525a; --metal-lt:#7b8a8f; --head:#4c5a5f;
+  --link1:#55a6cc; --link2:#a985cf; --link3:#62bb86;
+  --fresh:#5aa2f0; --burn:#ff7a2e; --exhaust:#a89682; --fuel:#e0bd2a; --spark:#ffe066;
+  --accent:#2fc0c8; --volt:#2fc0c8; color-scheme:dark }}
+:root[data-theme="dark"]{
+  --bg:#0f1517; --panel:#172024; --ink:#e2eaec; --muted:#8fa1a6; --line:#2a373b;
+  --metal:#5c6b70; --metal-dk:#45525a; --metal-lt:#7b8a8f; --head:#4c5a5f;
+  --link1:#55a6cc; --link2:#a985cf; --link3:#62bb86;
+  --fresh:#5aa2f0; --burn:#ff7a2e; --exhaust:#a89682; --fuel:#e0bd2a; --spark:#ffe066;
+  --accent:#2fc0c8; --volt:#2fc0c8; color-scheme:dark }
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--ink);font:15px/1.55 var(--body);
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:28px 56px}
+.wrap{max-width:1120px;margin:0 auto;display:flex;flex-direction:column;gap:36px}
+h1,h2,h3{font-family:var(--display);text-wrap:balance;margin:0}
+h1{font-size:clamp(2.2rem,5vw,3.4rem);line-height:1;font-weight:700;text-transform:uppercase;letter-spacing:.01em}
+h2{font-size:1.85rem;font-weight:600;text-transform:uppercase}
+h3{font-size:1.25rem;font-weight:600}
+p{margin:0;max-width:65ch}
+.eyebrow{font:500 .75rem/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--accent)}
+header{display:flex;flex-direction:column;gap:12px}
+header p{color:var(--muted);font-size:1.05rem}
+.bench{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:20px;align-items:start}
+@media (max-width:860px){.bench{grid-template-columns:1fr}}
+.stage{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px;display:flex;flex-direction:column;gap:10px}
+.stage svg{width:100%;height:auto;display:block;max-height:660px}
+.panel{display:flex;flex-direction:column;gap:16px;min-width:0}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:4px;overflow:hidden;flex-wrap:wrap}
+.seg button{font:500 .85rem var(--body);background:transparent;color:var(--ink);border:0;padding:8px 12px;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+button.btn{font:600 .85rem var(--body);background:var(--accent);color:#fff;border:0;border-radius:4px;padding:9px 16px;cursor:pointer;min-width:84px}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+label,.lbl{font:500 .78rem var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+input[type=range]{accent-color:var(--accent);width:100%}
+.ctl{display:flex;flex-direction:column;gap:4px;min-width:0}
+.row .ctl{flex:1 1 160px}
+.vcbox{border:1px solid var(--line);border-radius:4px;background:var(--panel);padding:12px 14px;display:flex;flex-direction:column;gap:8px}
+.vcbox .big{font:600 1.6rem var(--display);font-variant-numeric:tabular-nums}
+.chip{font:500 .78rem var(--body);border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:4px;padding:5px 9px;cursor:pointer}
+.stroke-card{background:var(--panel);border:1px solid var(--line);border-left:6px solid var(--phase,var(--fresh));border-radius:4px;padding:16px 18px;display:flex;flex-direction:column;gap:8px;min-height:190px}
+.stroke-card .eyebrow{color:var(--phase,var(--fresh))}
+.stroke-card .note{color:var(--muted);font-size:.9rem}
+.readouts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.readouts div{background:var(--panel);padding:10px 12px;display:flex;flex-direction:column;gap:2px}
+.readouts span{font:500 .68rem var(--mono);text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.readouts b{font:500 1.15rem var(--mono);font-variant-numeric:tabular-nums}
+.jump{display:flex;flex-wrap:wrap;gap:6px}
+.jump button{font:500 .8rem var(--body);border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:4px;padding:6px 10px;cursor:pointer;display:flex;gap:6px;align-items:center}
+.jump i{width:10px;height:10px;border-radius:2px;display:inline-block}
+.timeline{overflow-x:auto}
+.timeline svg{width:100%;min-width:420px;height:auto;display:block}
+.bank{display:flex;gap:10px}
+.bank figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:4px;flex:1 1 0;min-width:0}
+.bank svg{width:100%;max-width:90px;height:auto}
+.bank figcaption{font:500 .72rem var(--mono);color:var(--muted);text-align:center;text-transform:uppercase;letter-spacing:.05em}
+section{display:flex;flex-direction:column;gap:16px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:16px 18px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.card .tag{font:500 .72rem var(--mono);color:var(--muted);letter-spacing:.06em;text-transform:uppercase}
+.card p{font-size:.93rem}
+.flow{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:14px;display:flex;flex-direction:column;gap:12px}
+.flowsvg{overflow-x:auto}
+.flowsvg svg{width:100%;min-width:600px;height:auto;display:block}
+.edge{fill:none;stroke:var(--line);stroke-width:4}
+.edge.on{stroke:var(--volt);stroke-dasharray:10 8;animation:run 0.8s linear infinite}
+.edge.on.fuel{stroke:var(--fuel)}
+.edge.on.mech{stroke:var(--burn)}
+.edge.on.rev{animation-direction:reverse}
+@keyframes run{to{stroke-dashoffset:-18}}
+@media (prefers-reduced-motion:reduce){.edge.on{animation:none}}
+.node rect{fill:var(--bg);stroke:var(--line);stroke-width:1.5}
+.node.on rect{stroke:var(--accent);stroke-width:2.5}
+.node text{fill:var(--ink);font:600 13px var(--body)}
+.node text.sub{fill:var(--muted);font:500 10px var(--mono)}
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:4px;background:var(--panel)}
+table{border-collapse:collapse;width:100%;min-width:560px;font-size:.92rem}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font:600 .75rem var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+td.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+tr:last-child td{border-bottom:0}
+.fine{font-size:.82rem;color:var(--muted)}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font:500 .75rem var(--mono);color:var(--muted)}
+.legend span{display:flex;align-items:center;gap:6px}
+.legend i{width:12px;height:12px;border-radius:2px;display:inline-block}
+@media (max-width:480px){.readouts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+
+<div class="wrap">
+<header>
+  <span class="eyebrow">2026 Nissan X‑Trail · Powertrain cutaway</span>
+  <h1>Inside the X‑Trail engine</h1>
+  <p>The X‑Trail e‑POWER uses an engine that never drives the wheels. Its 1.5‑litre VC‑Turbo three‑cylinder runs a generator, and electric motors do the driving. That engine can also change its own compression ratio while it runs. The cutaway below shows how, next to the conventional 2.5‑litre four‑cylinder offered in other trims.</p>
+</header>
+
+<div class="bench">
+  <div class="stage">
+    <div class="seg" role="group" aria-label="Engine">
+      <button id="eng-vc" aria-pressed="true">1.5 VC‑Turbo · e‑POWER</button>
+      <button id="eng-pr" aria-pressed="false">2.5 petrol · 4‑cyl</button>
+    </div>
+    <svg id="cyl" viewBox="0 0 360 560" role="img" aria-label="Animated cross-section of one cylinder"></svg>
+    <div class="legend" id="legend">
+      <span><i style="background:var(--fresh)"></i>Air charge</span>
+      <span><i style="background:var(--fuel)"></i>Fuel spray</span>
+      <span><i style="background:var(--burn)"></i>Combustion</span>
+      <span><i style="background:var(--exhaust)"></i>Exhaust</span>
+      <span class="ml"><i style="background:var(--link1)"></i>Upper link</span>
+      <span class="ml"><i style="background:var(--link2)"></i>Lower link</span>
+      <span class="ml"><i style="background:var(--link3)"></i>Control link</span>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="row">
+      <button class="btn" id="play">Pause</button>
+      <div class="ctl"><label for="speed">Playback speed</label><input id="speed" type="range" min="15" max="360" value="90"></div>
+    </div>
+    <div class="ctl"><label for="scrub">Crank angle · drag to step through</label><input id="scrub" type="range" min="0" max="719" value="0"></div>
+
+    <div class="vcbox" id="vcbox">
+      <div class="row" style="justify-content:space-between">
+        <label for="cr">Compression ratio</label><span class="big" id="crv">14.0 : 1</span>
+      </div>
+      <input id="cr" type="range" min="8" max="14" step="0.1" value="14">
+      <div class="row">
+        <button class="chip" data-cr="14">Light load · 14 : 1</button>
+        <button class="chip" data-cr="11">Medium · 11 : 1</button>
+        <button class="chip" data-cr="8">Full boost · 8 : 1</button>
+      </div>
+      <p class="fine" id="vcnote">Watch the piston's highest point move. The electric actuator turns the control shaft, the control link tilts the lower link, and top dead center shifts up or down by a few millimetres.</p>
+    </div>
+
+    <div class="jump" id="jump"></div>
+
+    <div class="stroke-card" id="card">
+      <span class="eyebrow" id="c-eyebrow">Stroke 1 of 4</span>
+      <h3 id="c-title">Intake</h3>
+      <p id="c-body"></p>
+      <p class="note" id="c-note"></p>
+    </div>
+
+    <div class="readouts">
+      <div><span>Crank angle</span><b id="r-ang">0°</b></div>
+      <div><span>Piston below TDC</span><b id="r-pos">0 mm</b></div>
+      <div><span>Cylinder volume</span><b id="r-vol">0 cc</b></div>
+      <div><span>Stroke</span><b id="r-str">0 mm</b></div>
+      <div><span>Intake lift</span><b id="r-iv">0 mm</b></div>
+      <div><span>Exhaust lift</span><b id="r-ev">0 mm</b></div>
+    </div>
+
+    <div class="timeline"><svg id="tl" viewBox="0 0 520 92" aria-label="Valve and ignition timing over one 720 degree cycle"></svg></div>
+
+    <div>
+      <span class="lbl" id="banklbl">All cylinders</span>
+      <div class="bank" id="bank" style="margin-top:8px"></div>
+    </div>
+  </div>
+</div>
+
+<section>
+  <span class="eyebrow">e‑POWER</span>
+  <h2>Where the engine's work goes</h2>
+  <p>In the e‑POWER X‑Trail the engine is only connected to a generator. Electricity flows to a small battery and to the motors, and the motors turn the wheels. Pick a driving situation to see the energy path.</p>
+  <div class="flow">
+    <div class="seg" role="group" aria-label="Driving situation" id="modes"></div>
+    <div class="flowsvg"><svg id="flow" viewBox="0 0 720 270" aria-label="e-POWER energy flow diagram"></svg></div>
+    <p id="flowtxt"></p>
+  </div>
+</section>
+
+<section>
+  <span class="eyebrow">VC‑Turbo hardware</span>
+  <h2>How it changes compression</h2>
+  <div class="cards">
+    <div class="card"><span class="tag">Multi‑link crank</span><h3>No ordinary connecting rod</h3><p>The piston's upper link meets a lower link that rocks on the crankpin. The far end of the lower link is held by a control link. Move the control link's anchor and the whole linkage changes how high the piston reaches.</p></div>
+    <div class="card"><span class="tag">Harmonic‑drive actuator</span><h3>An electric motor sets the ratio</h3><p>An electric actuator with a harmonic‑drive reduction gear turns an eccentric control shaft. Rotating it moves the control link's pivot and shifts top dead center, continuously, anywhere from 8 : 1 to 14 : 1.</p></div>
+    <div class="card"><span class="tag">Why vary it</span><h3>Efficiency or boost</h3><p>High compression extracts more work from each drop of fuel at light load. Under heavy turbo boost, high compression would cause knock, so the engine drops toward 8 : 1 and the turbo can push harder.</p></div>
+    <div class="card"><span class="tag">Straighter push</span><h3>Less side load on the piston</h3><p>A conventional rod swings far off vertical through the stroke. The upper link stays close to upright, so the piston presses less against the cylinder wall. That cuts friction and vibration, which matters on a three‑cylinder.</p></div>
+    <div class="card"><span class="tag">Turbo + direct injection</span><h3>Fuel straight into the cylinder</h3><p>A single direct injector per cylinder sprays fuel into the chamber. Bores carry a thin thermally sprayed coating instead of iron liners, saving weight and cutting friction.</p></div>
+    <div class="card"><span class="tag">Generator duty</span><h3>Runs where it is most efficient</h3><p>Since the engine is not tied to road speed, the e‑POWER system can run it in its most efficient speed and load range, or switch it off and drive on the battery.</p></div>
+  </div>
+</section>
+
+<section>
+  <span class="eyebrow">Reference sheet</span>
+  <h2>Specifications</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th></th><th>1.5 VC‑Turbo e‑POWER (KR15DDT)</th><th>2.5 petrol (PR25DD)</th></tr></thead>
+    <tbody>
+      <tr><td>Layout</td><td>Inline 3, DOHC, 12 valves, turbocharged</td><td>Inline 4, DOHC, 16 valves</td></tr>
+      <tr><td>Displacement</td><td class="num">1,497 cc</td><td class="num">2,488 cc</td></tr>
+      <tr><td>Bore × stroke</td><td class="num">84.0 × 88.9–90.1 mm</td><td class="num">89.0 × 100.0 mm</td></tr>
+      <tr><td>Compression ratio</td><td class="num">8.0–14.0 : 1 (variable)</td><td class="num">12.0 : 1</td></tr>
+      <tr><td>Engine output</td><td class="num">106 kW @ 4,400 rpm<br>250 Nm @ 2,400 rpm</td><td class="num">135 kW @ 6,000 rpm<br>244 Nm @ 3,600 rpm</td></tr>
+      <tr><td>Electric motors</td><td class="num">Front 150 kW / 330 Nm<br>Rear 100 kW / 195 Nm (e‑4ORCE)<br>System 157 kW</td><td>None</td></tr>
+      <tr><td>Fuel system</td><td>Direct injection</td><td>Direct injection</td></tr>
+      <tr><td>Engine drives wheels</td><td>No, it drives the generator</td><td>Yes, through a CVT</td></tr>
+    </tbody>
+  </table></div>
+  <p class="fine">Outputs are from Nissan Australia's MY26 X‑Trail spec sheet. Bore, stroke and compression figures come from Nissan's published engine data. Engines and outputs differ by market; Europe, for example, also sells a 1.5 VC‑Turbo mild hybrid. Link lengths, valve lift and cam timing in the animation are illustrative. Bore and the 8–14 : 1 compression range are drawn to scale; the small change in stroke as the ratio moves is approximate.</p>
+</section>
+</div>
+
+<script>
+(function(){
+const NS="http://www.w3.org/2000/svg";
+const ENG={
+  vc:{type:"ml",name:"1.5 VC-Turbo",bore:84,disp:1497,cyl:3,ivo:-6,ivc:215,evo:510,evc:728,lift:9,off:{1:0,2:240,3:480},order:"1‑2‑3"},
+  pr:{type:"sc",name:"2.5 petrol",bore:89,stroke:100,cr:12,disp:2488,cyl:4,rod:155,ivo:-8,ivc:225,evo:515,evc:730,lift:10,off:{1:0,3:180,4:360,2:540},order:"1‑3‑4‑2"}
+};
+// multi-link geometry (mm, y down, crank centre at origin)
+const ML={ox:15,r:25.9,a:45,b:45,Lc:75,ex:85,ey:45,e:3,Lu:130};
+const PIN=14, PH=40, S=1.5, CX=180, HEAD_Y=112, PSI_MAX=2.6;
+let eng=ENG.vc, phi=0, speed=90, playing=!matchMedia("(prefers-reduced-motion: reduce)").matches;
+if(!playing) phi=346;
+let psi=PSI_MAX, psiTarget=PSI_MAX, table=[], H=0, Y0=0, G={};
+const svg=document.getElementById("cyl"), $=id=>document.getElementById(id), css=n=>`var(--${n})`;
+function el(tag,a,p){const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);(p||svg).appendChild(e);return e;}
+const X=x=>CX+x*S, Y=y=>Y0+y*S;
+
+function mlSolve(th,ps){
+  const C={x:ML.ox+ML.r*Math.sin(th),y:-ML.r*Math.cos(th)};
+  const E={x:ML.ex+ML.e*Math.sin(ps),y:ML.ey-ML.e*Math.cos(ps)};
+  const dx=E.x-C.x,dy=E.y-C.y,d=Math.hypot(dx,dy);
+  const aa=(ML.b*ML.b-ML.Lc*ML.Lc+d*d)/(2*d),h=Math.sqrt(Math.max(0,ML.b*ML.b-aa*aa));
+  const mx=C.x+aa*dx/d,my=C.y+aa*dy/d;
+  const B={x:mx+h*dy/d,y:my-h*dx/d};
+  const ux=(B.x-C.x)/ML.b,uy=(B.y-C.y)/ML.b;
+  const A={x:C.x-ML.a*ux,y:C.y-ML.a*uy};
+  return {C,E,B,A,py:A.y-Math.sqrt(ML.Lu*ML.Lu-A.x*A.x)};
+}
+function scSolve(th){
+  const r=eng.stroke/2, C={x:r*Math.sin(th),y:-r*Math.cos(th)};
+  return {C,py:-(r*Math.cos(th)+Math.sqrt(eng.rod*eng.rod-r*r*Math.sin(th)**2))};
+}
+function buildTable(){
+  table=[];
+  for(let k=0;k<=40;k++){const ps=k/40*PSI_MAX;let mn=1e9,mx=-1e9;
+    for(let i=0;i<360;i+=2){const s=mlSolve(i*Math.PI/180,ps);mn=Math.min(mn,s.py);mx=Math.max(mx,s.py);}
+    table.push({ps,tdc:mn,bdc:mx});}
+  const t=table[table.length-1], s=t.bdc-t.tdc;
+  H=(t.tdc-PIN)-s/13;
+  table.forEach(r=>{const c=(r.tdc-PIN)-H;r.cr=(r.bdc-r.tdc+c)/c;});
+}
+function psiFor(cr){
+  for(let i=1;i<table.length;i++){const a=table[i-1],b=table[i];
+    if((cr-a.cr)*(cr-b.cr)<=0){return a.ps+(b.ps-a.ps)*(cr-a.cr)/(b.cr-a.cr||1);}}
+  return cr>=table[table.length-1].cr?PSI_MAX:0;
+}
+function cyc(){ // tdc,bdc for current state
+  if(eng.type==="sc"){const r=eng.stroke/2;return{tdc:-(r+eng.rod),bdc:-(eng.rod-r)};}
+  let mn=1e9,mx=-1e9;for(let i=0;i<360;i+=3){const s=mlSolve(i*Math.PI/180,psi);mn=Math.min(mn,s.py);mx=Math.max(mx,s.py);}return{tdc:mn,bdc:mx};
+}
+
+function build(){
+  svg.innerHTML=""; G={};
+  const bw=eng.bore*S, left=CX-bw/2, right=CX+bw/2;
+  let bdcCrownMm, botMm;
+  if(eng.type==="sc"){const c=cyc();H=(c.tdc-PIN)-eng.stroke/(eng.cr-1);bdcCrownMm=c.bdc-PIN;botMm=eng.stroke/2+20;}
+  else{bdcCrownMm=table[0].bdc-PIN;botMm=ML.ey+ML.e+30;}
+  Y0=HEAD_Y-H*S;
+  G.left=left;G.right=right;G.bw=bw;
+  const wallBot=Y(bdcCrownMm)+PH*S+6;
+  el("rect",{x:left-16,y:HEAD_Y,width:16,height:wallBot-HEAD_Y,fill:css("metal")});
+  el("rect",{x:right,y:HEAD_Y,width:16,height:wallBot-HEAD_Y,fill:css("metal")});
+  G.gFresh=el("rect",{x:left,y:HEAD_Y,width:bw,height:1,fill:css("fresh")});
+  G.gBurn=el("rect",{x:left,y:HEAD_Y,width:bw,height:1,fill:css("burn")});
+  G.gExh=el("rect",{x:left,y:HEAD_Y,width:bw,height:1,fill:css("exhaust")});
+  el("path",{d:`M${left-30} 18 H${right+30} V${HEAD_Y} H${left-30} Z`,fill:css("head")});
+  const ivx=CX-bw*0.22, evx=CX+bw*0.22;
+  const port=(sx,vx,col)=>el("path",{d:`M${sx} 58 C ${(sx+vx)/2} 58, ${vx} 70, ${vx} ${HEAD_Y-2}`,fill:"none",stroke:css(col),"stroke-width":28,"stroke-opacity":.35});
+  port(left-30,ivx,"fresh"); G.inPortOn=port(left-30,ivx,"fresh"); G.inPortOn.setAttribute("stroke-opacity",0);
+  port(right+30,evx,"exhaust"); G.exHot=port(right+30,evx,"burn"); G.exHot.setAttribute("stroke-opacity",0);
+  const valve=x=>{const g=el("g",{});el("rect",{x:x-3,y:4,width:6,height:HEAD_Y-8,fill:css("metal-dk")},g);el("path",{d:`M${x-16} ${HEAD_Y} L${x+16} ${HEAD_Y} L${x+4} ${HEAD_Y-8} L${x-4} ${HEAD_Y-8} Z`,fill:css("metal-dk")},g);return g;};
+  G.iv=valve(ivx);G.ev=valve(evx);G.ivx=ivx;G.evx=evx;
+  G.icam=el("ellipse",{cx:ivx,cy:4,rx:12,ry:9,fill:css("metal-lt"),stroke:css("metal-dk")});
+  G.ecam=el("ellipse",{cx:evx,cy:4,rx:12,ry:9,fill:css("metal-lt"),stroke:css("metal-dk")});
+  el("rect",{x:CX-5,y:10,width:10,height:HEAD_Y-14,fill:css("metal-lt"),stroke:css("metal-dk")});
+  G.spark=el("circle",{cx:CX,cy:HEAD_Y+5,r:9,fill:css("spark"),opacity:0});
+  el("rect",{x:-4,y:-58,width:8,height:58,fill:css("metal-dk"),transform:`translate(${left+4} ${HEAD_Y}) rotate(-35)`});
+  G.di=el("path",{d:`M${left+4} ${HEAD_Y} L${left+56} ${HEAD_Y+46} L${left+20} ${HEAD_Y+58} Z`,fill:css("fuel"),opacity:0});
+  // piston
+  G.piston=el("g",{});
+  el("rect",{x:left+2,y:0,width:bw-4,height:PH*S,rx:3,fill:css("metal-lt"),stroke:css("metal-dk")},G.piston);
+  for(let i=0;i<3;i++) el("line",{x1:left+2,x2:right-2,y1:7+i*6,y2:7+i*6,stroke:css("metal-dk"),"stroke-width":1.5},G.piston);
+  // linkage
+  const ox=eng.type==="ml"?ML.ox:0, r=eng.type==="ml"?ML.r:eng.stroke/2;
+  G.ox=ox;G.r=r;
+  G.cw=el("path",{fill:css("metal"),opacity:.9});
+  G.web=el("line",{stroke:css("metal"),"stroke-width":22,"stroke-linecap":"round"});
+  if(eng.type==="ml"){
+    G.cshaft=el("circle",{cx:X(ML.ex),cy:Y(ML.ey),r:(ML.e+7)*S,fill:css("panel"),stroke:css("link3"),"stroke-width":2});
+    G.ctl=el("line",{stroke:css("link3"),"stroke-width":10,"stroke-linecap":"round"});
+    G.lower=el("line",{stroke:css("link2"),"stroke-width":16,"stroke-linecap":"round"});
+    G.upper=el("line",{stroke:css("link1"),"stroke-width":12,"stroke-linecap":"round"});
+    G.edot=el("circle",{r:5,fill:css("link3")});
+    G.adot=el("circle",{r:5,fill:css("metal-lt")});G.bdot=el("circle",{r:5,fill:css("metal-lt")});
+  } else {
+    G.rod=el("line",{stroke:css("metal-dk"),"stroke-width":13,"stroke-linecap":"round"});
+  }
+  G.pinDot=el("circle",{r:5,fill:css("metal-lt")});
+  G.cpin=el("circle",{r:8,fill:css("metal-lt"),stroke:css("metal-dk")});
+  el("circle",{cx:X(ox),cy:Y(0),r:10,fill:css("panel"),stroke:css("metal-dk"),"stroke-width":2});
+  const lab=(x,y,t,a,c)=>{const e=el("text",{x,y,"text-anchor":a||"middle",fill:css(c||"muted"),"font-size":10,"font-family":"IBM Plex Mono, monospace"});e.textContent=t;return e;};
+  lab(left-34,80,eng.type==="ml"?"FROM TURBO":"INTAKE","end"); lab(right+34,80,eng.type==="ml"?"TO TURBO":"EXHAUST","start");
+  lab(X(ox),Y(0)+r*S+34,"CRANKSHAFT");
+  if(eng.type==="ml"){lab(X(ML.ex),Y(ML.ey)+(ML.e+7)*S+16,"CONTROL SHAFT","middle");}
+  // TDC marker (moves for VC)
+  G.tdcLine=el("line",{x1:right+18,x2:right+38,stroke:css("accent"),"stroke-width":2});
+  G.tdcLab=lab(right+42,0,"TDC","start","accent");
+  G.bdcLine=el("line",{x1:right+18,x2:right+38,stroke:css("muted")});
+  G.bdcLab=lab(right+42,0,"BDC","start");
+  svg.setAttribute("viewBox",`0 0 360 ${Math.ceil(Y(botMm)+40)}`);
+  document.querySelectorAll(".ml").forEach(e=>e.hidden=eng.type!=="ml");
+  $("vcbox").hidden=eng.type!=="ml";
+  buildTimeline(); buildBank();
+}
+
+function lift(p,o,c,max){const dur=c-o;let d=((p-o)%720+720)%720;return d<dur?max*Math.sin(Math.PI*d/dur):0;}
+const PHASES=[{name:"Intake",color:"fresh",start:0},{name:"Compression",color:"accent",start:180},{name:"Power",color:"burn",start:360},{name:"Exhaust",color:"exhaust",start:540}];
+const phase=p=>p<180?0:p<360?1:p<540?2:3;
+function text(p,cr){
+  const vc=eng.type==="ml";
+  if(p<180) return ["Intake","The piston falls and the open intake valve lets air into the cylinder.",
+    vc?"On the VC‑Turbo the air arrives pressurised by the turbocharger and cooled by a water‑to‑air intercooler. The direct injector sprays fuel straight into the cylinder as the piston falls."
+      :"The 2.5 is naturally aspirated: atmospheric pressure pushes air in. The direct injector sprays fuel into the cylinder during this stroke."];
+  if(p<360) return ["Compression","Both valves close and the rising piston squeezes the mixture.",
+    vc?`At the current setting it is squeezed to 1/${cr.toFixed(1)} of its volume. That is the VC‑Turbo's trick: the same engine can compress hard for efficiency or gently so the turbo can add more boost without knock.`
+      :"The 2.5 always compresses to one twelfth of the cylinder's volume. Just before top dead center, the spark plug fires."];
+  if(p<eng.evo) return ["Power","The burning mixture drives the piston down.",
+    vc?"The force travels down the upper link, rocks the lower link on the crankpin and turns the crankshaft. In the e‑POWER car the crankshaft spins a generator, not the wheels."
+      :"The connecting rod turns that push into crankshaft rotation, which reaches the wheels through the CVT."];
+  if(p<540) return ["Power","Near the bottom of the stroke the exhaust valve opens early to release pressure.",
+    vc?"On the VC‑Turbo this pressurised gas spins the turbine of the turbocharger, which drives the compressor feeding the intake.":"Letting pressure out early means the piston does not fight it on the way back up."];
+  return ["Exhaust","The rising piston pushes burnt gas out through the exhaust valve.",
+    p>700?"Near top dead center both valves are briefly open. Variable valve timing on both camshafts adjusts this overlap.":"Exhaust heads to the catalytic converter and, on the 1.5, the particulate filter."];
+}
+
+const tl=document.getElementById("tl"); let tlCursor;
+function tel(t,a){return el(t,a,tl);}
+function buildTimeline(){
+  tl.innerHTML="";const XT=d=>20+((d+720)%720)/720*480;
+  PHASES.forEach(ph=>{tel("rect",{x:XT(ph.start),y:8,width:120,height:14,fill:css(ph.color),opacity:.85});
+    const t=tel("text",{x:XT(ph.start)+60,y:19,"text-anchor":"middle","font-size":9.5,fill:"#fff","font-family":"IBM Plex Mono, monospace","font-weight":500});t.textContent=ph.name.toUpperCase();});
+  const bar=(o,c,y,col,lab)=>{const segs=o<0?[[o+720,720],[0,c]]:c>720?[[o,720],[0,c-720]]:[[o,c]];
+    segs.forEach(s=>tel("rect",{x:XT(s[0]),y,width:(s[1]-s[0])/720*480,height:9,rx:2,fill:css(col)}));
+    const t=tel("text",{x:16,y:y+8,"text-anchor":"end","font-size":9,fill:css("muted"),"font-family":"IBM Plex Mono, monospace"});t.textContent=lab;};
+  bar(eng.ivo,eng.ivc,32,"fresh","IN");bar(eng.evo,eng.evc,46,"exhaust","EX");bar(40,150,60,"fuel","DI");
+  tel("line",{x1:XT(350),x2:XT(350),y1:28,y2:72,stroke:css("spark"),"stroke-width":3});
+  [0,180,360,540,720].forEach(d=>{const t=tel("text",{x:20+d/720*480,y:86,"text-anchor":"middle","font-size":9,fill:css("muted"),"font-family":"IBM Plex Mono, monospace"});t.textContent=d+"°";});
+  tlCursor=tel("line",{y1:4,y2:74,stroke:css("ink"),"stroke-width":1.5});
+}
+let bankEls={};
+function buildBank(){
+  const bank=$("bank");bank.innerHTML="";bankEls={};
+  $("banklbl").textContent=`All ${eng.cyl} cylinders · firing order ${eng.order}`;
+  for(let n=1;n<=eng.cyl;n++){
+    const f=document.createElement("figure"),s=document.createElementNS(NS,"svg");s.setAttribute("viewBox","0 0 60 90");
+    el("rect",{x:8,y:6,width:44,height:70,fill:css("line")},s);
+    const gas=el("rect",{x:10,y:8,width:40,height:1,fill:css("fresh")},s);
+    const p=el("rect",{x:10,y:0,width:40,height:20,rx:2,fill:css("metal-lt"),stroke:css("metal-dk")},s);
+    const c=document.createElement("figcaption");f.append(s,c);bank.appendChild(f);bankEls[n]={gas,p,c};
+  }
+}
+const jump=$("jump");
+[["Intake",10,"fresh"],["Compression",250,"accent"],["Spark",348,"spark"],["Power",400,"burn"],["Exhaust",600,"exhaust"]].forEach(([n,a,c])=>{
+  const b=document.createElement("button");b.innerHTML=`<i style="background:var(--${c})"></i>${n}`;b.onclick=()=>{phi=a;setPlay(false);render();};jump.appendChild(b);});
+
+const line=(e,a,b)=>{e.setAttribute("x1",X(a.x));e.setAttribute("y1",Y(a.y));e.setAttribute("x2",X(b.x));e.setAttribute("y2",Y(b.y));};
+const dot=(e,a)=>{e.setAttribute("cx",X(a.x));e.setAttribute("cy",Y(a.y));};
+function render(){
+  const p=((phi%720)+720)%720, th=(p%360)*Math.PI/180;
+  let s, c=cyc();
+  if(eng.type==="ml"){s=mlSolve(th,psi);line(G.upper,s.A,{x:0,y:s.py});line(G.lower,s.A,s.B);line(G.ctl,s.B,s.E);dot(G.edot,s.E);dot(G.adot,s.A);dot(G.bdot,s.B);}
+  else{s=scSolve(th);line(G.rod,{x:0,y:s.py},s.C);}
+  const O={x:G.ox,y:0};
+  line(G.web,O,s.C);dot(G.cpin,s.C);dot(G.pinDot,{x:0,y:s.py});
+  const a=th+Math.PI,R=G.r*S*1.05,a1=a-.75,a2=a+.75,cx=X(G.ox),cy=Y(0);
+  G.cw.setAttribute("d",`M${cx} ${cy} L${cx+R*Math.sin(a1)} ${cy-R*Math.cos(a1)} A ${R} ${R} 0 0 1 ${cx+R*Math.sin(a2)} ${cy-R*Math.cos(a2)} Z`);
+  const crown=Y(s.py-PIN);
+  G.piston.setAttribute("transform",`translate(0 ${crown})`);
+  const ty=Y(c.tdc-PIN), by=Y(c.bdc-PIN);
+  [[G.tdcLine,G.tdcLab,ty],[G.bdcLine,G.bdcLab,by]].forEach(([l,t,y])=>{l.setAttribute("y1",y);l.setAttribute("y2",y);t.setAttribute("y",y+3);});
+  const il=lift(p,eng.ivo,eng.ivc,eng.lift), xl=lift(p,eng.evo,eng.evc,eng.lift);
+  G.iv.setAttribute("transform",`translate(0 ${il*S})`);G.ev.setAttribute("transform",`translate(0 ${xl*S})`);
+  G.icam.setAttribute("transform",`rotate(${p/2} ${G.ivx} 4)`);G.ecam.setAttribute("transform",`rotate(${p/2} ${G.evx} 4)`);
+  const h=Math.max(0,crown-HEAD_Y);[G.gFresh,G.gBurn,G.gExh].forEach(g=>g.setAttribute("height",h));
+  let fo=0,bo=0,eo=0;
+  if(p<180)fo=.25+.3*(p/180);else if(p<346)fo=.55+.35*((p-180)/166);
+  else if(p<362){fo=.9*(1-(p-346)/16);bo=(p-346)/16;}
+  else if(p<eng.evo){bo=Math.max(0,1-(p-362)/(eng.evo-362))*.9+.1;eo=1-bo;}
+  else{eo=.8*(1-(p-eng.evo)/(720-eng.evo))+.15;bo=Math.max(0,.3-(p-eng.evo)/100);}
+  G.gFresh.setAttribute("opacity",fo);G.gBurn.setAttribute("opacity",bo);G.gExh.setAttribute("opacity",eo);
+  G.inPortOn.setAttribute("stroke-opacity",il>.3?.55:0);
+  G.exHot.setAttribute("stroke-opacity",xl>.3?Math.max(.15,.6-(p-eng.evo)/300):0);
+  G.spark.setAttribute("opacity",(p>=342&&p<=352)?1:0);
+  G.di.setAttribute("opacity",(p>40&&p<150)?.8:0);
+  const stroke=c.bdc-c.tdc, clr=(c.tdc-PIN)-H, cr=(stroke+clr)/clr;
+  const xmm=Math.max(0,(s.py-PIN)-(c.tdc-PIN)), area=Math.PI*(eng.bore/20)**2;
+  $("r-ang").textContent=Math.round(p)+"°";
+  $("r-pos").textContent=xmm.toFixed(1)+" mm";
+  $("r-vol").textContent=Math.round(area*(xmm+clr)/10)+" cc";
+  $("r-str").textContent=stroke.toFixed(1)+" mm";
+  $("r-iv").textContent=il.toFixed(1)+" mm";$("r-ev").textContent=xl.toFixed(1)+" mm";
+  if(eng.type==="ml"){$("crv").textContent=cr.toFixed(1)+" : 1";}
+  const ph=phase(p),[t,b,n]=text(p,cr);
+  $("card").style.setProperty("--phase",css(PHASES[ph].color));
+  $("c-eyebrow").textContent=`Stroke ${ph+1} of 4 · ${eng.name}`;
+  $("c-title").textContent=t;$("c-body").textContent=b;$("c-note").textContent=n;
+  $("scrub").value=Math.floor(p);
+  const tx=20+p/720*480;tlCursor.setAttribute("x1",tx);tlCursor.setAttribute("x2",tx);
+  for(const k in bankEls){const q=((p-eng.off[k])%720+720)%720,t2=(q%360)*Math.PI/180,y=8+(1-Math.cos(t2))/2*48,e=bankEls[k],st=phase(q);
+    e.p.setAttribute("y",y);e.gas.setAttribute("height",Math.max(0,y-8));e.gas.setAttribute("fill",css(PHASES[st].color));e.gas.setAttribute("opacity",.7);
+    e.c.textContent=`Cyl ${k} · ${PHASES[st].name}`;}
+}
+function setPlay(v){playing=v;$("play").textContent=v?"Pause":"Play";}
+$("play").onclick=()=>setPlay(!playing);
+$("speed").oninput=e=>speed=+e.target.value;
+$("scrub").oninput=e=>{phi=+e.target.value;setPlay(false);render();};
+$("cr").oninput=e=>{psiTarget=psiFor(+e.target.value);};
+document.querySelectorAll("[data-cr]").forEach(b=>b.onclick=()=>{$("cr").value=b.dataset.cr;psiTarget=psiFor(+b.dataset.cr);});
+function pick(k){eng=ENG[k];$("eng-vc").setAttribute("aria-pressed",k==="vc");$("eng-pr").setAttribute("aria-pressed",k==="pr");build();render();}
+$("eng-vc").onclick=()=>pick("vc");$("eng-pr").onclick=()=>pick("pr");
+let last=performance.now();
+function loop(t){const dt=Math.min(.1,(t-last)/1000);last=t;let dirty=false;
+  if(eng.type==="ml"&&Math.abs(psi-psiTarget)>1e-4){const k=Math.min(1,dt*3);psi+=(psiTarget-psi)*k;if(Math.abs(psi-psiTarget)<1e-3)psi=psiTarget;dirty=true;}
+  if(playing){phi=(phi+speed*dt)%720;dirty=true;}
+  if(dirty)render();requestAnimationFrame(loop);}
+buildTable(); psi=psiTarget=psiFor(14);
+setPlay(playing);build();render();requestAnimationFrame(loop);
+
+// e-POWER flow
+const fs=document.getElementById("flow");
+function fel(t,a,p){return el(t,a,p||fs);}
+const nodes={
+  fuel:[20,110,100,"Fuel tank","Petrol"],
+  eng:[150,110,120,"Engine","1.5 VC‑Turbo"],
+  gen:[300,110,110,"Generator",""],
+  inv:[440,110,100,"Inverter",""],
+  bat:[440,205,100,"Battery","Lithium‑ion"],
+  fm:[580,40,130,"Front motor","150 kW · 330 Nm"],
+  rm:[580,180,130,"Rear motor","100 kW · e‑4ORCE"]
+};
+const edges={
+  fe:["fuel","eng","fuel"],eg:["eng","gen","mech"],gi:["gen","inv",""],ib:["inv","bat",""],
+  ifm:["inv","fm",""],irm:["inv","rm",""]
+};
+const ctr=k=>{const n=nodes[k];return{x:n[0]+n[2]/2,y:n[1]+23};};
+const E={};
+for(const k in edges){const [a,b]=edges[k];const A=ctr(a),B=ctr(b);
+  let d;
+  if(k==="ib")d=`M${A.x} ${A.y+23} V${B.y-23}`;
+  else if(k==="ifm"||k==="irm")d=`M${A.x+50} ${A.y} C ${A.x+80} ${A.y}, ${B.x-95} ${B.y}, ${B.x-65} ${B.y}`;
+  else d=`M${A.x+nodes[a][2]/2} ${A.y} H${B.x-nodes[b][2]/2}`;
+  E[k]=fel("path",{d,class:"edge "+edges[k][2]});}
+const N={};
+for(const k in nodes){const [x,y,w,t,s]=nodes[k];const g=fel("g",{class:"node"});
+  fel("rect",{x,y,width:w,height:46,rx:4},g);
+  const a=fel("text",{x:x+w/2,y:s?y+20:y+28,"text-anchor":"middle"},g);a.textContent=t;
+  if(s){const b=fel("text",{x:x+w/2,y:y+36,"text-anchor":"middle",class:"sub"},g);b.textContent=s;}
+  N[k]=g;}
+[["FRONT WHEELS",645,105],["REAR WHEELS",645,245]].forEach(([t,x,y])=>{const e=fel("text",{x,y,"text-anchor":"middle","font-size":10,fill:css("muted"),"font-family":"IBM Plex Mono, monospace"});e.textContent=t;});
+const MODES={
+  ev:{label:"Pulling away",on:{ib:"rev",ifm:"",},nodes:["bat","inv","fm"],txt:"At low speed the engine stays off. The battery feeds the inverter, which drives the front motor. The car moves silently, like a full EV."},
+  cruise:{label:"Cruising",on:{fe:"",eg:"",gi:"",ifm:"",ib:""},nodes:["fuel","eng","gen","inv","fm","bat"],txt:"The engine starts and runs the generator at an efficient speed. Electricity goes straight to the front motor, and any surplus tops up the battery."},
+  boost:{label:"Hard acceleration",on:{fe:"",eg:"",gi:"",ib:"rev",ifm:"",irm:""},nodes:["fuel","eng","gen","inv","bat","fm","rm"],txt:"Generator and battery feed the motors together. On e‑4ORCE models the rear motor joins in, giving a combined system output of 157 kW."},
+  regen:{label:"Braking",on:{ifm:"rev",irm:"rev",ib:""},nodes:["fm","rm","inv","bat"],txt:"Lifting off or braking turns the motors into generators. They slow the car and send energy back to the battery. The e‑Pedal setting uses this for one‑pedal driving."}
+};
+const modes=$("modes");
+function setMode(m){
+  for(const k in E){const cls=["edge",edges[k][2]];if(k in MODES[m].on){cls.push("on");if(MODES[m].on[k])cls.push(MODES[m].on[k]);}E[k].setAttribute("class",cls.join(" "));}
+  for(const k in N)N[k].setAttribute("class","node"+(MODES[m].nodes.includes(k)?" on":""));
+  $("flowtxt").textContent=MODES[m].txt;
+  modes.querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.m===m));
+}
+for(const m in MODES){const b=document.createElement("button");b.textContent=MODES[m].label;b.dataset.m=m;b.onclick=()=>setMode(m);modes.appendChild(b);}
+setMode("cruise");
+})();
+</script>
